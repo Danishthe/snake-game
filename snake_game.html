@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SNEK — Retro Snake</title>
+<style>
+  /* ─── RESET & BASE ─────────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:         #0a0c10;
+    --panel:      #111520;
+    --border:     #1e2740;
+    --accent:     #00ffe0;
+    --accent2:    #ff4f7b;
+    --accent3:    #ffe066;
+    --snake-head: #00ffe0;
+    --snake-body: #00bfa5;
+    --food:       #ff4f7b;
+    --wall:       #3a4a6b;
+    --wall-glow:  #1a2d5a;
+    --text:       #c9d6f0;
+    --dim:        #4a5780;
+    --font-head:  'Courier New', monospace;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-head);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* animated scanline overlay */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,.18) 2px,
+      rgba(0,0,0,.18) 4px
+    );
+    pointer-events: none;
+    z-index: 100;
+  }
+
+  /* ─── TITLE ─────────────────────────────────────────────── */
+  #game-title {
+    font-size: 2rem;
+    letter-spacing: .4em;
+    color: var(--accent);
+    text-shadow: 0 0 18px var(--accent), 0 0 40px rgba(0,255,224,.3);
+    margin-bottom: 10px;
+    animation: flicker 4s infinite;
+  }
+
+  @keyframes flicker {
+    0%,95%,100% { opacity: 1; }
+    96%          { opacity: .7; }
+    97%          { opacity: 1; }
+    98%          { opacity: .5; }
+  }
+
+  /* ─── HUD BAR ────────────────────────────────────────────── */
+  #hud {
+    display: flex;
+    gap: 32px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-bottom: none;
+    padding: 8px 24px;
+    width: 602px;
+    font-size: .85rem;
+    letter-spacing: .1em;
+  }
+
+  .hud-block { display: flex; flex-direction: column; align-items: center; }
+  .hud-label { color: var(--dim); font-size: .65rem; letter-spacing: .2em; }
+  .hud-val   { color: var(--accent); font-size: 1.2rem; font-weight: bold;
+                text-shadow: 0 0 8px var(--accent); }
+  #hud-hi  .hud-val { color: var(--accent3); text-shadow: 0 0 8px var(--accent3); }
+  #hud-lvl .hud-val { color: var(--accent2); text-shadow: 0 0 8px var(--accent2); }
+
+  /* ─── CANVAS WRAPPER ─────────────────────────────────────── */
+  #canvas-wrap {
+    position: relative;
+    border: 2px solid var(--border);
+    box-shadow: 0 0 0 1px #0a0c10,
+                0 0 30px rgba(0,255,224,.12),
+                0 0 80px rgba(0,255,224,.05);
+  }
+
+  canvas { display: block; }
+
+  /* ─── OVERLAYS ───────────────────────────────────────────── */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(8,10,16,.92);
+    backdrop-filter: blur(2px);
+    z-index: 10;
+  }
+
+  .overlay h2 {
+    font-size: 2.6rem;
+    letter-spacing: .25em;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+  }
+
+  .overlay p, .overlay small {
+    color: var(--dim);
+    font-size: .78rem;
+    letter-spacing: .12em;
+    margin-top: 4px;
+  }
+
+  /* ─── START SCREEN ───────────────────────────────────────── */
+  #start-screen h2     { color: var(--accent); text-shadow: 0 0 20px var(--accent); }
+  #start-screen .tagline { color: var(--dim); font-size: .75rem; letter-spacing: .2em; margin-bottom: 28px; }
+
+  .map-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 140px);
+    gap: 12px;
+    margin: 20px 0 28px;
+  }
+
+  .map-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 12px 8px 10px;
+    cursor: pointer;
+    transition: border-color .2s, box-shadow .2s;
+    text-align: center;
+  }
+
+  .map-card:hover,
+  .map-card.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 14px rgba(0,255,224,.2);
+  }
+
+  .map-card.selected { background: rgba(0,255,224,.06); }
+
+  .map-card .map-icon {
+    width: 80px;
+    height: 60px;
+    margin: 0 auto 8px;
+    display: block;
+  }
+
+  .map-card .map-name {
+    font-size: .7rem;
+    letter-spacing: .18em;
+    color: var(--accent);
+  }
+
+  .map-card .map-desc {
+    font-size: .6rem;
+    color: var(--dim);
+    margin-top: 2px;
+  }
+
+  /* ─── BUTTONS ────────────────────────────────────────────── */
+  .btn {
+    background: transparent;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    font-family: var(--font-head);
+    font-size: .8rem;
+    letter-spacing: .2em;
+    padding: 10px 32px;
+    cursor: pointer;
+    text-transform: uppercase;
+    transition: background .2s, box-shadow .2s;
+    margin-top: 8px;
+  }
+
+  .btn:hover {
+    background: rgba(0,255,224,.12);
+    box-shadow: 0 0 20px rgba(0,255,224,.3);
+  }
+
+  /* ─── GAME OVER ──────────────────────────────────────────── */
+  #go-screen h2 { color: var(--accent2); text-shadow: 0 0 20px var(--accent2); }
+
+  .go-scores {
+    display: flex;
+    gap: 40px;
+    margin: 18px 0 22px;
+  }
+
+  .go-block { text-align: center; }
+  .go-label { font-size: .65rem; letter-spacing: .18em; color: var(--dim); }
+  .go-val   { font-size: 2rem; color: var(--accent3);
+               text-shadow: 0 0 12px var(--accent3); }
+
+  /* ─── PAUSE ──────────────────────────────────────────────── */
+  #pause-screen h2 { color: var(--accent3); text-shadow: 0 0 16px var(--accent3); }
+
+  /* ─── LEVEL-UP TOAST ─────────────────────────────────────── */
+  #lvlup-toast {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%,-50%) scale(.8);
+    background: rgba(0,255,224,.15);
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    font-size: 1.3rem;
+    letter-spacing: .3em;
+    padding: 14px 36px;
+    pointer-events: none;
+    z-index: 20;
+    opacity: 0;
+    transition: opacity .25s, transform .25s;
+  }
+
+  #lvlup-toast.show {
+    opacity: 1;
+    transform: translate(-50%,-50%) scale(1);
+  }
+
+  /* ─── FOOTER ─────────────────────────────────────────────── */
+  #footer {
+    margin-top: 10px;
+    font-size: .6rem;
+    letter-spacing: .18em;
+    color: var(--dim);
+  }
+</style>
+</head>
+<body>
+
+<div id="game-title">◈ SNEK ◈</div>
+
+<!-- HUD -->
+<div id="hud">
+  <div class="hud-block" id="hud-score">
+    <span class="hud-label">SCORE</span>
+    <span class="hud-val" id="val-score">0</span>
+  </div>
+  <div class="hud-block" id="hud-hi">
+    <span class="hud-label">BEST</span>
+    <span class="hud-val" id="val-hi">0</span>
+  </div>
+  <div class="hud-block" id="hud-lvl">
+    <span class="hud-label">LEVEL</span>
+    <span class="hud-val" id="val-lvl">1</span>
+  </div>
+  <div class="hud-block" style="margin-left:auto">
+    <span class="hud-label">NEXT LVL</span>
+    <span class="hud-val" id="val-next">5</span>
+  </div>
+</div>
+
+<!-- Canvas -->
+<div id="canvas-wrap">
+  <canvas id="gameCanvas" width="600" height="600"></canvas>
+
+  <!-- Level-up toast -->
+  <div id="lvlup-toast">LEVEL UP!</div>
+
+  <!-- START SCREEN -->
+  <div class="overlay" id="start-screen">
+    <h2>SNEK</h2>
+    <p class="tagline">choose your arena</p>
+
+    <div class="map-grid">
+      <!-- Map thumbnails drawn via inline SVG -->
+      <div class="map-card selected" data-map="0" onclick="selectMap(0,this)">
+        <svg class="map-icon" viewBox="0 0 80 60">
+          <rect width="80" height="60" fill="#111520" rx="2"/>
+          <rect x="2" y="2" width="76" height="56" fill="none" stroke="#1e2740" stroke-width="1"/>
+        </svg>
+        <div class="map-name">CLASSIC</div>
+        <div class="map-desc">Open field</div>
+      </div>
+      <div class="map-card" data-map="1" onclick="selectMap(1,this)">
+        <svg class="map-icon" viewBox="0 0 80 60">
+          <rect width="80" height="60" fill="#111520" rx="2"/>
+          <rect x="2" y="2" width="76" height="56" fill="none" stroke="#1e2740" stroke-width="1"/>
+          <rect x="30" y="10" width="20" height="8" fill="#3a4a6b"/>
+          <rect x="30" y="42" width="20" height="8" fill="#3a4a6b"/>
+          <rect x="10" y="26" width="8" height="8" fill="#3a4a6b"/>
+          <rect x="62" y="26" width="8" height="8" fill="#3a4a6b"/>
+        </svg>
+        <div class="map-name">FORTRESS</div>
+        <div class="map-desc">Cross walls</div>
+      </div>
+      <div class="map-card" data-map="2" onclick="selectMap(2,this)">
+        <svg class="map-icon" viewBox="0 0 80 60">
+          <rect width="80" height="60" fill="#111520" rx="2"/>
+          <rect x="2" y="2" width="76" height="56" fill="none" stroke="#1e2740" stroke-width="1"/>
+          <!-- maze walls simplified -->
+          <rect x="10" y="10" width="24" height="4" fill="#3a4a6b"/>
+          <rect x="46" y="10" width="24" height="4" fill="#3a4a6b"/>
+          <rect x="10" y="46" width="24" height="4" fill="#3a4a6b"/>
+          <rect x="46" y="46" width="24" height="4" fill="#3a4a6b"/>
+          <rect x="10" y="14" width="4"  height="16" fill="#3a4a6b"/>
+          <rect x="66" y="30" width="4"  height="16" fill="#3a4a6b"/>
+          <rect x="34" y="22" width="12" height="4"  fill="#3a4a6b"/>
+          <rect x="34" y="34" width="12" height="4"  fill="#3a4a6b"/>
+        </svg>
+        <div class="map-name">LABYRINTH</div>
+        <div class="map-desc">Dense maze</div>
+      </div>
+    </div>
+
+    <button class="btn" onclick="startGame()">▶ START GAME</button>
+    <p style="margin-top:14px">WASD / ↑↓←→ &nbsp;|&nbsp; P = Pause &nbsp;|&nbsp; R = Restart</p>
+  </div>
+
+  <!-- GAME OVER SCREEN -->
+  <div class="overlay" id="go-screen" style="display:none">
+    <h2>GAME OVER</h2>
+    <div class="go-scores">
+      <div class="go-block">
+        <div class="go-label">SCORE</div>
+        <div class="go-val" id="go-score">0</div>
+      </div>
+      <div class="go-block">
+        <div class="go-label">BEST</div>
+        <div class="go-val" id="go-hi">0</div>
+      </div>
+    </div>
+    <button class="btn" onclick="startGame()">▶ RESTART</button>
+    <button class="btn" style="border-color:var(--dim);color:var(--dim);margin-top:6px" onclick="showStart()">◁ MENU</button>
+    <p style="margin-top:14px">Press <strong style="color:var(--accent)">R</strong> to restart instantly</p>
+  </div>
+
+  <!-- PAUSE SCREEN -->
+  <div class="overlay" id="pause-screen" style="display:none">
+    <h2>PAUSED</h2>
+    <p style="margin-top:12px">Press <strong style="color:var(--accent3)">P</strong> to resume</p>
+  </div>
+</div>
+
+<div id="footer">◈ USE ARROW KEYS OR WASD ◈ P = PAUSE ◈ R = RESTART ◈</div>
+
+<script>
+/* ═══════════════════════════════════════════════════════════
+   SNEK — Complete Snake Game
+   ═══════════════════════════════════════════════════════════ */
+
+// ── Canvas setup ──────────────────────────────────────────
+const canvas = document.getElementById('gameCanvas');
+const ctx    = canvas.getContext('2d');
+
+const COLS = 30, ROWS = 30;          // grid size
+const CELL = canvas.width / COLS;    // 20 px per cell
+
+// ── HUD references ────────────────────────────────────────
+const el = {
+  score : document.getElementById('val-score'),
+  hi    : document.getElementById('val-hi'),
+  lvl   : document.getElementById('val-lvl'),
+  next  : document.getElementById('val-next'),
+  goScore: document.getElementById('go-score'),
+  goHi   : document.getElementById('go-hi'),
+};
+
+// ── State ─────────────────────────────────────────────────
+let snake, dir, nextDir, food, score, highScore, level,
+    applesThisLevel, gameState, lastTime, speed,
+    obstacles, currentMap, animId;
+
+// 'menu' | 'playing' | 'paused' | 'dead'
+gameState  = 'menu';
+highScore  = parseInt(localStorage.getItem('snekHi') || '0');
+currentMap = 0;
+el.hi.textContent = highScore;
+
+// Speed in ms between ticks (lower = faster)
+const BASE_SPEED  = 160;
+const SPEED_DELTA = 12;   // subtracted per level
+
+// ── MAP DEFINITIONS ───────────────────────────────────────
+// Each obstacle is {x, y} in grid coords
+function buildObstacles(mapIdx) {
+  if (mapIdx === 0) return [];                     // Classic
+
+  if (mapIdx === 1) {                              // Fortress
+    const walls = [];
+    // Horizontal bars top/bottom center
+    for (let x = 10; x < 20; x++) { walls.push({x, y: 5}); walls.push({x, y: 24}); }
+    // Vertical bars left/right center
+    for (let y = 10; y < 20; y++) { walls.push({x:5, y}); walls.push({x:24, y}); }
+    return walls;
+  }
+
+  if (mapIdx === 2) {                              // Labyrinth
+    const walls = [];
+    const add = (x1,y1,x2,y2) => {
+      for (let x=x1;x<=x2;x++) for(let y=y1;y<=y2;y++) walls.push({x,y});
+    };
+    add(3,3,12,4);   add(17,3,26,4);
+    add(3,25,12,26); add(17,25,26,26);
+    add(3,4,4,14);
+    add(25,15,26,25);
+    add(9,9,10,19);
+    add(19,9,20,19);
+    add(12,13,17,14);
+    add(3,8,7,9);    add(22,8,26,9);
+    add(12,19,17,20);
+    add(7,3,8,9);    add(21,3,22,9);
+    return walls;
+  }
+}
+
+// ── INIT GAME ─────────────────────────────────────────────
+function initGame() {
+  // Snake starts in center, length 3
+  const cx = Math.floor(COLS/2), cy = Math.floor(ROWS/2);
+  snake = [{x:cx,y:cy},{x:cx-1,y:cy},{x:cx-2,y:cy}];
+  dir       = {x:1,y:0};
+  nextDir   = {x:1,y:0};
+  score     = 0;
+  level     = 1;
+  applesThisLevel = 0;
+  speed     = BASE_SPEED;
+  obstacles = buildObstacles(currentMap);
+  placeFood();
+  updateHud();
+}
+
+// ── FOOD PLACEMENT ─────────────────────────────────────────
+function placeFood() {
+  let pos;
+  do {
+    pos = { x: Math.floor(Math.random()*COLS), y: Math.floor(Math.random()*ROWS) };
+  } while (
+    snake.some(s => s.x===pos.x && s.y===pos.y) ||
+    obstacles.some(o => o.x===pos.x && o.y===pos.y)
+  );
+  food = pos;
+}
+
+// ── HUD UPDATE ────────────────────────────────────────────
+function updateHud() {
+  el.score.textContent = score;
+  el.hi.textContent    = highScore;
+  el.lvl.textContent   = level;
+  el.next.textContent  = Math.max(0, 5 - applesThisLevel);
+}
+
+// ── GAME LOOP ─────────────────────────────────────────────
+let tickAccum = 0;
+
+function loop(ts) {
+  animId = requestAnimationFrame(loop);
+  if (gameState !== 'playing') { draw(); return; }
+
+  const dt = ts - (lastTime || ts);
+  lastTime = ts;
+  tickAccum += dt;
+
+  if (tickAccum >= speed) {
+    tickAccum = 0;
+    tick();
+  }
+  draw();
+}
+
+// ── GAME TICK ─────────────────────────────────────────────
+function tick() {
+  dir = { ...nextDir };
+
+  const head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+
+  // Wall collision
+  if (head.x < 0 || head.x >= COLS || head.y < 0 || head.y >= ROWS) { die(); return; }
+  // Self collision
+  if (snake.some(s => s.x === head.x && s.y === head.y))              { die(); return; }
+  // Obstacle collision
+  if (obstacles.some(o => o.x === head.x && o.y === head.y))          { die(); return; }
+
+  snake.unshift(head);
+
+  // Ate food?
+  if (head.x === food.x && head.y === food.y) {
+    score += level * 10;
+    applesThisLevel++;
+    if (score > highScore) { highScore = score; localStorage.setItem('snekHi', highScore); }
+    checkLevelUp();
+    placeFood();
+    updateHud();
+    flashFood = 8; // brief food-eaten flash frames
+  } else {
+    snake.pop();
+  }
+}
+
+let flashFood = 0;
+
+// ── LEVEL UP ──────────────────────────────────────────────
+function checkLevelUp() {
+  if (applesThisLevel >= 5) {
+    level++;
+    applesThisLevel = 0;
+    speed = Math.max(60, BASE_SPEED - (level-1)*SPEED_DELTA);
+    showToast();
+    updateHud();
+  }
+}
+
+function showToast() {
+  const t = document.getElementById('lvlup-toast');
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 1200);
+}
+
+// ── DEATH ─────────────────────────────────────────────────
+function die() {
+  gameState = 'dead';
+  el.goScore.textContent = score;
+  el.goHi.textContent    = highScore;
+  show('go-screen');
+  // death shake animation
+  deathShake = 12;
+}
+
+let deathShake = 0;
+
+// ── DRAW ──────────────────────────────────────────────────
+function draw() {
+  // Clear
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Death-shake offset
+  let ox = 0, oy = 0;
+  if (deathShake > 0) {
+    ox = (Math.random()-.5)*6*(deathShake/12);
+    oy = (Math.random()-.5)*6*(deathShake/12);
+    deathShake--;
+    ctx.save();
+    ctx.translate(ox, oy);
+  }
+
+  drawBackground();
+  drawObstacles();
+  drawFood();
+  drawSnake();
+  drawGrid();
+
+  if (deathShake > 0) ctx.restore();
+}
+
+// Subtle grid
+function drawGrid() {
+  ctx.strokeStyle = 'rgba(30,39,64,.35)';
+  ctx.lineWidth   = .5;
+  for (let x=0; x<=COLS; x++) {
+    ctx.beginPath(); ctx.moveTo(x*CELL,0); ctx.lineTo(x*CELL,canvas.height); ctx.stroke();
+  }
+  for (let y=0; y<=ROWS; y++) {
+    ctx.beginPath(); ctx.moveTo(0,y*CELL); ctx.lineTo(canvas.width,y*CELL); ctx.stroke();
+  }
+}
+
+function drawBackground() {
+  ctx.fillStyle = '#0b0e18';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+function drawObstacles() {
+  obstacles.forEach(o => {
+    const x = o.x*CELL, y = o.y*CELL;
+    // Wall block
+    ctx.fillStyle = '#2a3a5a';
+    ctx.fillRect(x+1, y+1, CELL-2, CELL-2);
+    // Glow
+    const g = ctx.createLinearGradient(x,y,x+CELL,y+CELL);
+    g.addColorStop(0,'rgba(60,90,140,.6)');
+    g.addColorStop(1,'rgba(20,35,80,.2)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x+1,y+1,CELL-2,CELL-2);
+    // Edge highlight
+    ctx.strokeStyle = '#3a5080';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x+1.5,y+1.5,CELL-3,CELL-3);
+  });
+}
+
+function drawFood() {
+  const x = food.x*CELL + CELL/2, y = food.y*CELL + CELL/2, r = CELL/2-3;
+
+  // Glow pulse
+  const pulse = .75 + .25*Math.sin(Date.now()/220);
+  const glow  = ctx.createRadialGradient(x,y,0,x,y,r*2.5);
+  glow.addColorStop(0, `rgba(255,79,123,${.45*pulse})`);
+  glow.addColorStop(1, 'rgba(255,79,123,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(x,y,r*2.5,0,Math.PI*2);
+  ctx.fill();
+
+  // Apple body
+  ctx.fillStyle = flashFood > 0 ? '#ffffff' : '#ff4f7b';
+  if (flashFood > 0) flashFood--;
+  ctx.beginPath();
+  ctx.arc(x,y,r,0,Math.PI*2);
+  ctx.fill();
+
+  // Shine
+  ctx.fillStyle = 'rgba(255,255,255,.35)';
+  ctx.beginPath();
+  ctx.arc(x-r*.28, y-r*.28, r*.35, 0, Math.PI*2);
+  ctx.fill();
+
+  // Stem
+  ctx.strokeStyle = '#00bfa5';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x+1,y-r);
+  ctx.lineTo(x+3,y-r-4);
+  ctx.stroke();
+}
+
+function drawSnake() {
+  const len = snake.length;
+
+  snake.forEach((seg, i) => {
+    const x = seg.x*CELL+1, y = seg.y*CELL+1, s = CELL-2;
+    const t = i/Math.max(len-1,1);                // 0=head … 1=tail
+
+    if (i === 0) {
+      // Head — brighter, rounded
+      ctx.fillStyle = '#00ffe0';
+      roundRect(ctx, x, y, s, s, 5);
+      ctx.fill();
+
+      // Eyes
+      const ex = dir.x, ey = dir.y;
+      const cx2 = seg.x*CELL+CELL/2, cy2 = seg.y*CELL+CELL/2;
+      const perp = {x:-ey,y:ex};
+      const eyeOff = 4;
+      const eyeFwd = 3;
+      ctx.fillStyle = '#0a0c10';
+      [1,-1].forEach(side => {
+        const ex2 = cx2 + perp.x*eyeOff*side + dir.x*eyeFwd;
+        const ey2 = cy2 + perp.y*eyeOff*side + dir.y*eyeFwd;
+        ctx.beginPath();
+        ctx.arc(ex2,ey2,2.2,0,Math.PI*2);
+        ctx.fill();
+      });
+
+    } else {
+      // Body — gradient from teal to dark
+      const r = Math.max(2, 5*(1-t*.6));
+      const bodyColor = lerpColor('#00d6c0','#006655',t*.8);
+      ctx.fillStyle = bodyColor;
+      roundRect(ctx, x, y, s, s, r);
+      ctx.fill();
+    }
+
+    // Scale pattern on body
+    if (i > 0 && i % 3 === 0) {
+      ctx.fillStyle = 'rgba(255,255,255,.06)';
+      ctx.beginPath();
+      ctx.arc(seg.x*CELL+CELL/2, seg.y*CELL+CELL/2, CELL*.25, 0, Math.PI*2);
+      ctx.fill();
+    }
+  });
+}
+
+// Helpers
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.lineTo(x+w-r,y); ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+  ctx.lineTo(x+w,y+h-r); ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);
+  ctx.lineTo(x+r,y+h); ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+  ctx.lineTo(x,y+r); ctx.quadraticCurveTo(x,y,x+r,y);
+  ctx.closePath();
+}
+
+function lerpColor(a, b, t) {
+  const ah = a.replace('#',''), bh = b.replace('#','');
+  const ar = parseInt(ah.substring(0,2),16), ag=parseInt(ah.substring(2,4),16), ab=parseInt(ah.substring(4,6),16);
+  const br = parseInt(bh.substring(0,2),16), bg=parseInt(bh.substring(2,4),16), bb=parseInt(bh.substring(4,6),16);
+  const rr = Math.round(ar+(br-ar)*t), rg=Math.round(ag+(bg-ag)*t), rb=Math.round(ab+(bb-ab)*t);
+  return `rgb(${rr},${rg},${rb})`;
+}
+
+// ── SCREEN MANAGEMENT ──────────────────────────────────────
+function show(id) {
+  ['start-screen','go-screen','pause-screen'].forEach(s => {
+    const el2 = document.getElementById(s);
+    el2.style.display = (s === id) ? 'flex' : 'none';
+  });
+}
+
+function hideAll() {
+  ['start-screen','go-screen','pause-screen'].forEach(s =>
+    document.getElementById(s).style.display = 'none');
+}
+
+// ── PUBLIC API ─────────────────────────────────────────────
+function startGame() {
+  hideAll();
+  initGame();
+  gameState = 'playing';
+  lastTime  = performance.now();
+  tickAccum = 0;
+}
+
+function showStart() {
+  gameState = 'menu';
+  show('start-screen');
+}
+
+function selectMap(idx, el2) {
+  currentMap = idx;
+  document.querySelectorAll('.map-card').forEach(c => c.classList.remove('selected'));
+  el2.classList.add('selected');
+}
+
+// ── INPUT HANDLING ─────────────────────────────────────────
+const DIRS = {
+  ArrowUp:    {x:0,y:-1}, ArrowDown: {x:0,y:1},
+  ArrowLeft:  {x:-1,y:0}, ArrowRight:{x:1,y:0},
+  w:{x:0,y:-1}, s:{x:0,y:1}, a:{x:-1,y:0}, d:{x:1,y:0},
+  W:{x:0,y:-1}, S:{x:0,y:1}, A:{x:-1,y:0}, D:{x:1,y:0},
+};
+
+document.addEventListener('keydown', e => {
+  // Prevent page scroll
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) e.preventDefault();
+
+  // Restart
+  if (e.key === 'r' || e.key === 'R') { if (gameState === 'dead' || gameState === 'playing') startGame(); return; }
+
+  // Pause
+  if (e.key === 'p' || e.key === 'P') {
+    if (gameState === 'playing') { gameState = 'paused'; show('pause-screen'); }
+    else if (gameState === 'paused') { gameState = 'playing'; hideAll(); lastTime = performance.now(); }
+    return;
+  }
+
+  // Direction
+  if (gameState !== 'playing') return;
+  const d = DIRS[e.key];
+  if (!d) return;
+  // Prevent reversing
+  if (d.x === -dir.x && d.y === -dir.y) return;
+  nextDir = d;
+});
+
+// ── TOUCH / SWIPE SUPPORT ─────────────────────────────────
+let touchStart = null;
+canvas.addEventListener('touchstart', e => {
+  touchStart = {x: e.touches[0].clientX, y: e.touches[0].clientY};
+  e.preventDefault();
+}, {passive:false});
+
+canvas.addEventListener('touchend', e => {
+  if (!touchStart || gameState !== 'playing') return;
+  const dx = e.changedTouches[0].clientX - touchStart.x;
+  const dy = e.changedTouches[0].clientY - touchStart.y;
+  if (Math.abs(dx) > Math.abs(dy)) {
+    const d = dx > 0 ? {x:1,y:0} : {x:-1,y:0};
+    if (!(d.x === -dir.x)) nextDir = d;
+  } else {
+    const d = dy > 0 ? {x:0,y:1} : {x:0,y:-1};
+    if (!(d.y === -dir.y)) nextDir = d;
+  }
+  touchStart = null;
+  e.preventDefault();
+}, {passive:false});
+
+// ── BOOT ──────────────────────────────────────────────────
+// Show menu, run render loop for background animation
+show('start-screen');
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
